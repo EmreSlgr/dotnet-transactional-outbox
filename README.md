@@ -6,11 +6,17 @@
 ![Tests](https://img.shields.io/badge/xUnit-8%20Passing%20Tests-brightgreen?logo=xunit)
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 
-Bu repo, fintech, e-ticaret ve dağıtık mikroservis sistemlerinde **Dual-Write (Çift Yazma) Problemi** nedeniyle oluşan sessiz veri tutarsızlığını ve bu sorunun **Transactional Outbox Pattern + Idempotent Consumer** mimarisiyle nasıl kesin olarak çözüldüğünü gösteren uygulamalı bir **.NET 10** simülasyonudur.
+**[🇹🇷 Türkçe](#-türkçe) | [🇬🇧 English](#-english)**
+
+![Transactional Outbox Pattern Architecture & Live Simulation](docs/outbox-linkedin-visual.png)
 
 ---
 
-## 📌 Problem: Dual-Write (Çift Yazma) Neden Tehlikelidir?
+## 🇹🇷 Türkçe
+
+Bu repo, fintech, e-ticaret ve dağıtık mikroservis sistemlerinde **Dual-Write (Çift Yazma) Problemi** nedeniyle oluşan sessiz veri tutarsızlığını ve bu sorunun **Transactional Outbox Pattern + Idempotent Consumer** mimarisiyle nasıl kesin olarak çözüldüğünü gösteren uygulamalı bir **.NET 10** simülasyonudur.
+
+### 📌 Problem: Dual-Write (Çift Yazma) Neden Tehlikelidir?
 
 Bir servis hem kendi veritabanına yazıp hem de harici bir mesaj kuyruğuna (RabbitMQ, Kafka, Webhook) olay (event) göndermeye çalıştığında, bu iki kaynak tek bir ACID transaction altında birleşemez:
 
@@ -19,9 +25,7 @@ Bir servis hem kendi veritabanına yazıp hem de harici bir mesaj kuyruğuna (Ra
 3. 💥 **Kritik Hata:** Tam o anda ağ kopar veya broker geçici olarak yanıt vermez (`Connection refused`).
 4. **Sonuç:** Veritabanında sipariş **"Onaylandı"** görünür ama ne fatura kesilir ne de kargo servisi haberdar olur. **Event kalıcı olarak kaybolur.**
 
----
-
-## 🛡️ Çözüm: Transactional Outbox + Idempotent Consumer
+### 🛡️ Çözüm: Transactional Outbox + Idempotent Consumer
 
 Sipariş kaydı ile yayınlanacak olay (**Outbox Message**), **AYNI ACID Transaction** içinde aynı veritabanına yazılır. Harici broker o an tamamen kapalı olsa bile veri kaybı yaşanmaz:
 
@@ -46,12 +50,35 @@ Bağımsız çalışan **Outbox Relay Worker** (`OutboxRelayWorker`), `Processed
 
 ---
 
-## 🔄 Mimari Akış Şeması (Mermaid Sequence Diagram)
+## 🇬🇧 English
+
+This repository is a hands-on **.NET 10** simulation demonstrating how the **Dual-Write Problem** causes silent data inconsistency in fintech, e-commerce, and distributed microservices—and how the **Transactional Outbox Pattern + Idempotent Consumer** completely eliminates event loss.
+
+### 📌 The Problem: Why Dual-Write Fails in Production
+
+When a service writes to its local relational database and directly publishes an event to an external message broker (RabbitMQ, Kafka, or webhooks), those two systems cannot participate in a single ACID transaction:
+
+1. A customer places a 750 TL order; the record is committed to the `Orders` table (`COMMIT`).
+2. Immediately afterward, the service attempts to publish `OrderCreatedEvent` to the message broker.
+3. 💥 **Critical Failure:** The network drops or the broker is temporarily unreachable (`Connection refused`).
+4. **Result:** The order is permanently marked **"Confirmed"** in the database, while downstream billing and shipping services **never receive the event**.
+
+### 🛡️ The Solution: Transactional Outbox + Idempotent Consumer
+
+Both the business entity (`Orders`) and the outgoing integration event (`OutboxMessages`) are written inside the **EXACT SAME ACID database transaction**:
+
+- **Atomic Commit / Rollback:** Either both records commit together, or both roll back on failure.
+- **Outbox Relay Worker (`OutboxRelayWorker`):** Polls unprocessed records (`ProcessedAtUtc IS NULL AND IsDeadLettered = 0`), publishes them to the broker, tracks `RetryCount`, and moves poison messages to Dead-Letter after `MaxRetries`.
+- **Idempotent Consumer (`IdempotentEventConsumer`):** Uses a `ProcessedEvents` deduplication table (`INSERT OR IGNORE`) to guarantee **Exactly-Once business effects** under At-Least-Once delivery.
+
+---
+
+## 🔄 Architecture Flow (Mermaid Sequence Diagram)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Client as İstemci (Web / Mobil)
+    actor Client as Client (Web / Mobile)
     participant API as OutboxOrderService
     participant DB as SQLite / RDBMS (ACID)
     participant Relay as OutboxRelayWorker
@@ -59,7 +86,7 @@ sequenceDiagram
     participant Consumer as IdempotentEventConsumer
 
     rect rgb(230, 245, 255)
-    note over Client,DB: 1. Atomik Yazma (Broker Offline Olsa Bile Güvenli)
+    note over Client,DB: 1. Atomic Write (Safe Even When Broker Is Offline)
     Client->>API: POST /orders (750 TL)
     API->>DB: BEGIN TRANSACTION
     API->>DB: INSERT INTO Orders
@@ -69,7 +96,7 @@ sequenceDiagram
     end
 
     rect rgb(255, 243, 224)
-    note over Relay,Broker: 2. Broker Kesintisi & Otomatik Retry
+    note over Relay,Broker: 2. Broker Outage & Automatic Retry
     Relay->>DB: SELECT Pending OutboxMessages
     Relay->>Broker: Publish(OrderCreatedEvent)
     Broker--xRelay: Connection Refused (Offline)
@@ -77,7 +104,7 @@ sequenceDiagram
     end
 
     rect rgb(232, 245, 233)
-    note over Relay,Consumer: 3. Kurtarma (Recovery) & Idempotent Tüketim
+    note over Relay,Consumer: 3. Recovery & Idempotent Consumption
     Relay->>DB: SELECT Pending OutboxMessages
     Relay->>Broker: Publish(OrderCreatedEvent)
     Broker->>Consumer: Deliver(EventId)
@@ -89,61 +116,63 @@ sequenceDiagram
 
 ---
 
-## 📂 Proje Yapısı
+## 📂 Project Structure / Proje Yapısı
 
 ```text
 dotnet-transactional-outbox/
 ├── dotnet-transactional-outbox.slnx
+├── docs/outbox-linkedin-visual.png
 ├── src/OutboxDemo/
 │   ├── Models/DomainModels.cs                # Order, OrderCreatedEvent, OutboxMessage
 │   ├── Infrastructure/
-│   │   ├── SqliteDatabase.cs                 # ACID şema (Orders, OutboxMessages, ProcessedEvents)
-│   │   ├── SimulatedMessageBroker.cs         # Kontrollü kesinti ve event teslim simülatörü
-│   │   └── IdempotentEventConsumer.cs        # At-Least-Once duplicate koruması
+│   │   ├── SqliteDatabase.cs                 # ACID schema (Orders, OutboxMessages, ProcessedEvents)
+│   │   ├── SimulatedMessageBroker.cs         # Controllable outage & delivery simulator
+│   │   └── IdempotentEventConsumer.cs        # At-Least-Once duplicate protection
 │   ├── Services/
 │   │   ├── NaiveOrderService.cs              # ❌ Dual-Write anti-pattern
-│   │   ├── OutboxOrderService.cs             # ✅ Atomik ACID Outbox yazıcı
-│   │   └── OutboxRelayWorker.cs              # ✅ Retry & Dead-Letter destekli arka plan relay
-│   └── Program.cs                            # Canlı terminal simülasyonu
+│   │   ├── OutboxOrderService.cs             # ✅ Atomic ACID Outbox writer
+│   │   └── OutboxRelayWorker.cs              # ✅ Background relay with Retry & Dead-Letter
+│   └── Program.cs                            # Live terminal simulation
 └── tests/OutboxDemo.Tests/
-    └── TransactionalOutboxTests.cs           # 8 adet kapsamlı xUnit birim testi
+    └── TransactionalOutboxTests.cs           # 8 comprehensive xUnit tests
 ```
 
 ---
 
-## 🚀 Kurulum ve Çalıştırma
+## 🚀 Quick Start / Kurulum ve Çalıştırma
 
-### Canlı Simülasyonu Çalıştır
+### Run Live Simulation / Canlı Simülasyonu Çalıştır
 ```bash
 dotnet run --project src/OutboxDemo/OutboxDemo.csproj
 ```
 
-### Birim Testlerini Çalıştır (xUnit)
+### Run Unit Tests / Birim Testlerini Çalıştır (xUnit)
 ```bash
 dotnet test
 ```
 
 ---
 
-## 🧪 Test Senaryoları (8 xUnit Test)
+## 🧪 Test Suite (8 xUnit Tests)
 
-| Test | Doğrulanan Davranış |
+| Test | Verified Behavior / Doğrulanan Davranış |
 | :--- | :--- |
-| `NaiveDualWrite_WhenBrokerIsOffline_CommitsOrderButLosesEventPermanently` | Dual-Write yönteminde broker kesintisinde event'in kalıcı olarak kaybolduğunu kanıtlar. |
-| `OutboxOrderService_WritesOrderAndOutboxMessageAtomically` | Sipariş ve Outbox kaydının aynı transaction içinde atomik yazıldığını doğrular. |
-| `OutboxOrderService_WhenMidTransactionFails_RollsBackBothOrderAndOutbox` | Transaction ortasında hata oluştuğunda her iki tablonun da geri alındığını (rollback) doğrular. |
-| `OutboxRelayWorker_RecoversAllEventsOnceBrokerReturnsOnline` | Broker geri geldiğinde bekleyen tüm mesajların eksiksiz iletildiğini doğrular. |
-| `OutboxRelayWorker_DoesNotRepublishAlreadyProcessedMessages` | İşlenmiş (`ProcessedAtUtc != NULL`) mesajların tekrar yayınlanmadığını doğrular. |
-| `OutboxRelayWorker_MovesMessageToDeadLetterAfterMaxRetries` | Maksimum deneme sayısını aşan mesajların Dead-Letter durumuna alındığını doğrular. |
-| `IdempotentEventConsumer_IgnoresDuplicateAtLeastOnceDeliveries` | Ağ gecikmesiyle mükerrer gelen aynı `EventId`'nin ikinci kez işlenmediğini doğrular. |
-| `OutboxOrderService_RejectsNonPositiveOrderAmountViaCheckConstraint` | Geçersiz tutarlı siparişlerin DB constraint ile engellendiğini doğrular. |
+| `NaiveDualWrite_WhenBrokerIsOffline_CommitsOrderButLosesEventPermanently` | Proves Dual-Write permanently loses events during broker outages. |
+| `OutboxOrderService_WritesOrderAndOutboxMessageAtomically` | Verifies Order + OutboxMessage are committed atomically. |
+| `OutboxOrderService_WhenMidTransactionFails_RollsBackBothOrderAndOutbox` | Verifies full rollback of both tables on mid-transaction failure. |
+| `OutboxRelayWorker_RecoversAllEventsOnceBrokerReturnsOnline` | Verifies all queued events are delivered once broker recovers. |
+| `OutboxRelayWorker_DoesNotRepublishAlreadyProcessedMessages` | Ensures already processed messages are never republished. |
+| `OutboxRelayWorker_MovesMessageToDeadLetterAfterMaxRetries` | Moves failing poison messages to Dead-Letter after `MaxRetries`. |
+| `IdempotentEventConsumer_IgnoresDuplicateAtLeastOnceDeliveries` | Guarantees duplicate deliveries with the same `EventId` are safely ignored. |
+| `OutboxOrderService_RejectsNonPositiveOrderAmountViaCheckConstraint` | Enforces domain integrity via SQLite `CHECK (Amount > 0)` constraint. |
 
 ---
 
-## 🔗 Serinin Diğer Repoları
+## 🔗 Related Engineering Showcases
 
-- 🚦 **[ASP.NET Core Rate Limiting](https://github.com/EmreSlgr/aspnetcore-rate-limiting)** — Sliding Window API koruması
-- ⚡ **[Race Condition & Double-Spend Defense](https://github.com/EmreSlgr/dotnet-race-condition-double-spend)** — Eşzamanlılık ve çifte harcama koruması
-- 🛡️ **[Transactional Idempotency](https://github.com/EmreSlgr/dotnet-transactional-idempotency)** — Ağ kesintisi & retry mükerrer tahsilat koruması
-- 🔄 **[Mobile Offline-First Sync Engine](https://github.com/EmreSlgr/mobile-offline-first-sync-engine)** — Delta Sync & LWW çakışma çözümü
+- 🚦 **[ASP.NET Core Rate Limiting](https://github.com/EmreSlgr/aspnetcore-rate-limiting)** — Sliding Window API protection
+- ⚡ **[Race Condition & Double-Spend Defense](https://github.com/EmreSlgr/dotnet-race-condition-double-spend)** — Concurrency & double-spend prevention
+- 🛡️ **[Transactional Idempotency](https://github.com/EmreSlgr/dotnet-transactional-idempotency)** — Double-charge prevention on retries
+- 🔄 **[Mobile Offline-First Sync Engine](https://github.com/EmreSlgr/mobile-offline-first-sync-engine)** — Delta Sync & LWW conflict resolution
 - 🧩 **[.NET 10 Server-Driven UI Engine](https://github.com/EmreSlgr/dotnet-server-driven-ui)** — SemVer, ETag 304 & SwiftUI/Jetpack Compose
+- 🌐 **[EEL Software Portfolio](https://www.eelsoftware.com/)** — Apps & open-source engineering hub
